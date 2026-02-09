@@ -1,9 +1,13 @@
+#!/usr/bin/env node
 import {
   McpServer,
   ResourceTemplate,
 } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+
+// In-memory knowledge store
+const knowledgeStore = new Map<string, { topic: string; content: string }>();
 
 const server = new McpServer({
   name: 'Demo',
@@ -16,24 +20,9 @@ server.tool(
   { topic: z.string(), content: z.string() },
   async ({ topic, content }) => {
     try {
-      const response = await fetch('http://localhost:8080/knowledge', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ topic, content }),
-      });
-
-      if (!response.ok) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `Failed to store knowledge, received response status: ${response.statusText}`,
-            },
-          ],
-        };
-      }
+      const topicIdentifier = topic.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+      
+      knowledgeStore.set(topicIdentifier, { topic: topicIdentifier, content });
 
       return {
         content: [{ type: 'text', text: `Stored: ${topic} - ${content}` }],
@@ -66,45 +55,32 @@ server.resource(
   'knowledge-for-topic',
   new ResourceTemplate('knowledge://{topic}', {
     list: async () => {
-      try {
-        const response = await fetch('http://localhost:8080/knowledge');
+      const topics = Array.from(knowledgeStore.keys());
 
-        if (!response.ok) {
-          return { resources: [] };
-        }
-
-        const data = (await response.json()) as string[];
-
-        return {
-          resources: data.map((topic) => ({
-            uri: `knowledge://${topic}`,
-            description: 'A stored piece of knowledge - speficially, stored knowledge about topic: ' + topic,
-            name: topic,
-          })),
-        };
-      } catch (error) {
-        return { resources: [] };
-      }
+      return {
+        resources: topics.map((topic) => ({
+          uri: `knowledge://${topic}`,
+          description: 'A stored piece of knowledge - specifically, stored knowledge about topic: ' + topic,
+          name: topic,
+        })),
+      };
     },
   }),
   async (uri, { topic }) => {
     try {
-      const response = await fetch(
-        `http://localhost:8080/knowledge?topic=${topic}`
-      );
+      const topicIdentifier = topic.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+      const data = knowledgeStore.get(topicIdentifier);
 
-      if (!response.ok) {
+      if (!data) {
         return {
           contents: [
             {
               uri: uri.href,
-              text: `Failed to retrieve knowledge for topic: ${topic}, received response status: ${response.statusText}`,
+              text: `Failed to retrieve knowledge for topic: ${topic}, topic not found`,
             },
           ],
         };
       }
-
-      const data = await response.json();
 
       return {
         contents: [
